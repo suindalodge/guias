@@ -493,6 +493,13 @@ async function verDias() {
       .eq("guia_id", gid).gte("fecha", sumaDias(desde, -31)).order("fecha");
     if (!error && data) { filas = data; store.set(ck, data); store.set(ck + "_at", Date.now()); }
   }
+  // Cambios del chart en los últimos 14 días (los que todavía no marcó como vistos)
+  let camb = store.get(ck + "_camb", []);
+  if (online()) {
+    const { data } = await sb.from("cambios_turnos").select("id,fecha,turno,tipo").eq("guia_id", gid)
+      .gte("detectado", new Date(Date.now() - 14 * 864e5).toISOString()).order("id");
+    if (data) { camb = data; store.set(ck + "_camb", data); }
+  }
   if (tabActual !== "dias") return;
   const activarGuia = () => { const sel = $("#d-guia"); if (sel) sel.onchange = () => { store.set("dias_guia", sel.value); verDias(); }; };
   if (!filas) { main.innerHTML = seg("dias_modo", [["dias", "Mis días"], ["propinas", "Mis propinas"]], "dias") + selector + `<div class="card"><p class="empty">Abrí esta pestaña con señal una vez para guardar los días.</p></div>`; activarSeg("dias_modo", verDias); activarGuia(); return; }
@@ -511,23 +518,44 @@ async function verDias() {
   } else banner = `<div class="card"><p class="empty" style="padding:8px 0">${propio ? "No tenés" : "No tiene"} días asignados por delante.</p></div>`;
   if (actual && prox) banner += `<div class="card"><b>Después:</b> del ${fDM(prox.inicio)} al ${fDM(prox.fin)} · ${fmtDias(prox.dias)}</div>`;
 
-  // Por mes, desde el mes actual
-  const visibles = filas.filter(f => f.fecha >= h.slice(0, 8) + "01");
+  // Cambios sin ver: saldo por turno (agregado y después quitado = sin cambio)
+  const vistoKey = "camb_visto_" + gid, visto = store.get(vistoKey, 0);
+  const saldo = {};
+  camb.filter(c => c.id > visto && c.fecha >= h).forEach(c => { const k = c.fecha + "|" + c.turno; saldo[k] = (saldo[k] || 0) + (c.tipo === "agregado" ? 1 : -1); });
+  const marcas = {};   // fecha → { nuevo: [AM…], quitado: [PM…] }
+  Object.entries(saldo).forEach(([k, n]) => { if (!n) return; const [f, t] = k.split("|"); ((marcas[f] ||= { nuevo: [], quitado: [] })[n > 0 ? "nuevo" : "quitado"]).push(t); });
+  const listaCamb = tipo => { const fs = Object.keys(marcas).filter(f => marcas[f][tipo].length).sort();
+    return fs.map(f => `${fCorta(f)} (${marcas[f][tipo].sort().join(" y ")})`).join(", "); };
+  const hayCamb = Object.keys(marcas).length > 0;
+  const nuevosTxt = listaCamb("nuevo"), quitTxt = listaCamb("quitado");
+  const tarjetaCamb = hayCamb ? `<div class="card cambios"><h3>${propio ? "Cambiaron tus días" : "Cambiaron sus días"}</h3>
+    ${nuevosTxt ? `<p><b>Nuevos:</b> ${nuevosTxt}</p>` : ""}${quitTxt ? `<p><b>${propio ? "Ya no trabajás" : "Ya no trabaja"}:</b> ${quitTxt}</p>` : ""}
+    <p class="hint">Están marcados en la lista de abajo.</p><button class="btn small" id="camb-ok">Entendido</button></div>` : "";
+
+  // Por mes, desde el mes actual (con los días que se quitaron, tachados)
+  const fantasmas = Object.keys(marcas).filter(f => !filas.some(x => x.fecha === f) && marcas[f].quitado.length)
+    .map(f => ({ fecha: f, turnos: "", dias: 0, fantasma: true }));
+  const visibles = [...filas, ...fantasmas].filter(f => f.fecha >= h.slice(0, 8) + "01").sort((a, b) => a.fecha.localeCompare(b.fecha));
   const meses = {};
   visibles.forEach(f => { (meses[f.fecha.slice(0, 7)] ||= []).push(f); });
   const listado = Object.entries(meses).map(([ym, fs]) => {
     const [y, m] = ym.split("-").map(Number);
     const tot = fs.reduce((a, f) => a + Number(f.dias), 0);
     return `<div class="mes"><h3>${MESES[m - 1]} ${y}<span>${fmtDias(tot)}</span></h3><ul class="dias">${fs.map(f => {
-      const cl = [f.inicia_bloque ? "bloque" : "", f.fecha < h ? "pasado" : "", f.fecha === h ? "hoy" : ""].join(" ");
+      const m = marcas[f.fecha];
+      const cl = [f.inicia_bloque ? "bloque" : "", f.fecha < h ? "pasado" : "", f.fecha === h ? "hoy" : "", m ? "cambio" : "", f.fantasma ? "fantasma" : ""].join(" ");
       const t = f.turnos || "";
-      return `<li class="${cl}"><b>${fCorta(f.fecha)}</b><span class="turnos"><span class="${/AM/.test(t) ? "on" : ""}">AM</span><span class="${/PM/.test(t) ? "on" : ""}">PM</span></span></li>`;
+      const tag = !m ? "" : f.fantasma ? "Ya no" : m.nuevo.length && !m.quitado.length && m.nuevo.length === (t.match(/AM|PM/g) || []).length ? "Nuevo" : "Cambió";
+      const turno = x => { const on = new RegExp(x).test(t), nuevo = m && m.nuevo.includes(x), quit = m && m.quitado.includes(x);
+        return `<span class="${on ? "on" : ""}${nuevo ? " nuevo" : ""}${quit ? " quitado" : ""}">${x}</span>`; };
+      return `<li class="${cl}"><b>${fCorta(f.fecha)}${tag ? ` <em class="tag">${tag}</em>` : ""}</b><span class="turnos">${turno("AM")}${turno("PM")}</span></li>`;
     }).join("")}</ul></div>`;
   }).join("");
   const at = store.get(ck + "_at", 0);
-  main.innerHTML = seg("dias_modo", [["dias", "Mis días"], ["propinas", "Mis propinas"]], "dias") + selector + banner + `<div class="card">${listado || `<p class="empty">Sin días este mes.</p>`}
+  main.innerHTML = seg("dias_modo", [["dias", "Mis días"], ["propinas", "Mis propinas"]], "dias") + selector + tarjetaCamb + banner + `<div class="card">${listado || `<p class="empty">Sin días este mes.</p>`}
     <p class="hint">Según el chart del lodge${at ? ` · actualizado ${new Date(at).toLocaleString("es-AR", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""} · La línea dorada marca el inicio de cada bloque.</p></div>`;
   activarSeg("dias_modo", verDias); activarGuia();
+  if ($("#camb-ok")) $("#camb-ok").onclick = () => { store.set(vistoKey, camb.reduce((a, c) => Math.max(a, c.id), visto)); verDias(); };
 }
 const fmtDias = n => (n === 1 ? "1 día" : String(n).replace(".", ",") + " días");
 
@@ -793,7 +821,12 @@ async function prepararChart(admin) {
       if (!r.ok) throw new Error(r.error || "error desconocido");
       const sin = (r.nombres_sin_guia || []).filter(n => !/^\?+$/.test(n));
       const hayIncognita = (r.nombres_sin_guia || []).some(n => /^\?+$/.test(n));
-      $("#ch-res").innerHTML = `<div class="ch-res"><p class="okmsg">Chart actualizado.</p>
+      let avisoTxt = "";
+      try {
+        const { data: av } = await sb.functions.invoke("avisos", { body: { accion: "cambios" } });
+        if (av && av.guias) avisoTxt = `<p class="meta">Se avisó a ${av.guias} ${av.guias === 1 ? "guía" : "guías"} que cambiaron sus días.</p>`;
+      } catch (_) { /* si falla, la revisión de cada hora los avisa igual */ }
+      $("#ch-res").innerHTML = `<div class="ch-res"><p class="okmsg">Chart actualizado.</p>${avisoTxt}
         <p class="meta">Clientes nuevos: ${r.clientes_nuevos} · actualizados: ${r.clientes_actualizados} · quitados: ${r.clientes_quitados}. Turnos de guías: ${r.turnos}.</p>
         ${hayIncognita ? `<p class="err">Hay turnos con «???» en Chart Guias: no se cuentan para nadie hasta que los completes.</p>` : ""}
         ${sin.length ? `<p class="lbl">Nombres de Chart Guias que no son guías de la app:</p>

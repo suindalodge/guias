@@ -216,6 +216,17 @@ details.rep{margin-top:6px}
 details.rep summary{cursor:pointer;color:var(--river);font-weight:600;font-size:.9rem}
 details.rep .list li{padding:6px 0;font-size:.95rem}
 
+/* Cambios en los días */
+.card.cambios{border:2px solid var(--gold)}
+.card.cambios h3{margin-bottom:6px}
+.card.cambios p{margin:4px 0}
+.dias li.cambio{background:rgba(213,177,55,.16);background:color-mix(in srgb,var(--gold) 16%,transparent);margin:0 -8px;padding-left:8px;padding-right:8px;border-radius:8px}
+.dias li.fantasma b{text-decoration:line-through;color:var(--muted)}
+.dias em.tag{font-style:normal;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;background:var(--gold);color:var(--gold-ink);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:1px}
+.dias li.fantasma em.tag{background:var(--err);color:#fff}
+.turnos span.nuevo{background:var(--gold)!important;border-color:var(--gold)!important;color:var(--gold-ink)!important}
+.turnos span.quitado{text-decoration:line-through;color:var(--err)!important;border-color:var(--err)!important;background:transparent!important}
+
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:.95rem;z-index:30;max-width:90vw;text-align:center}
 @media (prefers-reduced-motion: no-preference){ .toast{animation:sube .2s ease-out} @keyframes sube{from{opacity:0;transform:translate(-50%,8px)}} }
 </style>
